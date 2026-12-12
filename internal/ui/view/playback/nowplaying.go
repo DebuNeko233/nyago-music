@@ -874,6 +874,19 @@ func (a *View) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line,
 	var credits [2]ui.Element
 	viewport := scroll.LayoutBounds()
 	box := st.viewport(viewport)
+	// Keep each row's height and the reading target in the same measurement.
+	// A native resize can otherwise rewrap the rows before LayoutBounds has
+	// their new offsets, painting one frame at the preceding width's target.
+	measured := &a.TimedList
+	measureRows := box.W > 0 && !st.browsing
+	if measureRows {
+		revision := a.Captions.Revision
+		if st.CenterShort {
+			revision = 0
+		}
+		measured.Reset(c, lines, st.lineWidth(box.W), st, revision)
+		measured.Measure(lines, 0, len(lines), st)
+	}
 	var textH float32
 	var intro LyricIntroMotion
 	draw := func() {
@@ -893,6 +906,9 @@ func (a *View) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line,
 					slot, dots = LyricIntroDots(c)
 				}
 				line, hovered := a.TimedLine(c.Key(i), &lines[i], i-cur, width, st)
+				if measureRows {
+					line.Height(measured.Offsets[i+1] - measured.Offsets[i] - TimedLineGap).Shrink(0)
+				}
 				lastRow = line
 				st.collectLyricRow(line, hovered, i, cur, lines[i].Kind, &active, &hover, &firstSung, &credits)
 				if st.intro.Intro && i < st.introLine {
@@ -908,6 +924,9 @@ func (a *View) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line,
 		})
 		if st.CenterShort {
 			textH = content.LayoutBounds().H
+			if measureRows {
+				textH = measured.Offsets[len(lines)] - TimedLineGap
+			}
 		}
 	}
 	var moving ui.Element
@@ -953,7 +972,11 @@ func (a *View) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line,
 		// Reserve headroom so the first line can reach the reading
 		// position with a nonnegative scroll offset.
 		head := lyricHeadroom(box.H, st)
-		tail := lyricTailPadding(h, box.H, lastRow.LayoutBounds().H)
+		lastHeight := lastRow.LayoutBounds().H
+		if measureRows {
+			lastHeight = measured.Offsets[len(lines)] - measured.Offsets[len(lines)-1] - TimedLineGap
+		}
+		tail := lyricTailPadding(h, box.H, lastHeight)
 		body.Padding(head, 0, tail, 0)
 		maxY = max(0, textH+head+tail-box.H)
 		waitForLayout = Abs32(body.LayoutBounds().H-textH-head-tail) > 1
@@ -1012,7 +1035,11 @@ func (a *View) timedLines(c *ui.Context, scroll ui.Element, lines []lyrics.Line,
 		}
 		if followRow.Valid() {
 			// Where the glide is going, without where it still is.
-			if lb := followRow.LayoutBounds(); lb.H > 0 && box.H > 0 {
+			index := st.followRow(cur, intro.Gap.Intro)
+			if measureRows && index >= 0 && index < len(lines) {
+				lineHeight := measured.Offsets[index+1] - measured.Offsets[index] - TimedLineGap
+				target = lyricFollowTarget(box.H, lineHeight, measured.Offsets[index], lyricHeadroom(box.H, st))
+			} else if lb := followRow.LayoutBounds(); lb.H > 0 && box.H > 0 {
 				// The line and its column share the same layout offset,
 				// even when the listener scrolls during this frame.
 				rowTop := lb.Y - content.LayoutBounds().Y
