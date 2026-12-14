@@ -11,8 +11,8 @@
 | 应用更新源 | `DebuNeko233/nyago-music` | [mygo.json](../mygo.json) |
 | 更新签名 | 本项目独立 Ed25519 公钥与对应 Actions Secret | mygo.json / `MYGO_UPDATER_PRIVATE_KEY` |
 | 字幕原生库资源 | 本仓库 `sherpa-onnx-2.0.1` 资源发行 | [生成器](../scripts/sherpa/main.go)、[生成清单](../internal/features/speech/natives.go) |
-| MyGo require | `github.com/egoist/mygo v0.10.0` | [go.mod](../go.mod) |
-| 实际 MyGo 实现 | `github.com/DebuNeko233/mygo v0.10.1-0.20261128053958-87f9e9bf55f3` | go.mod 的 replace |
+| MyGo require | `github.com/egoist/mygo v0.11.1` | [go.mod](../go.mod) |
+| 实际 MyGo 实现 | `github.com/DebuNeko233/mygo v0.10.1-0.20261212120136-79a47b0d0059` | go.mod 的 replace |
 | Go 工具链 | `go 1.27.4` | go.mod |
 
 这些是当前仓库状态，不是“永远最新”的承诺。未来版本由本项目独立决定；原项目发布新版本不构成本项目必须同步的理由。历史功能分支保留记录，不作为新贡献默认基线。
@@ -40,6 +40,8 @@ go list -m -json github.com/egoist/mygo
 go list -m -f '{{.Dir}}' github.com/egoist/mygo
 ```
 
+Go 根据 fork 的历史标签生成伪版本。这里的 `v0.10.1-0` 前缀源自 fork 的 `v0.10.0` 标签。[实际提交](https://github.com/DebuNeko233/mygo/commit/79a47b0d005960fc4e7e20cc760f9735abd9daa7) 已合入官方 `v0.11.1` 和后续 39 个提交。
+
 当前固定提交包含 CLI 的 `linux.installDirName` 和 `linux.actions`，让 DEB、RPM、PKGBUILD、安装与更新脚本使用独立目录名并携带桌面播放动作。`linux.actions` 的参数分别转义，动作中不附带文件占位符。
 
 macOS 窗口层记录进入及退出全屏的过渡状态：过渡期间由 AppKit 布局红绿灯。退出时暂时隐藏自定义按钮，完成或失败后在下一主线程事件内恢复可见性、完成原生布局，再恢复 `TrafficLightPosition`，避免露出系统默认靠边位置；重新开始过渡时延后恢复，关闭后丢弃任务，并保留 `HideWindowButtons` 的选择。仅用全屏样式位判断会在退出动画尚未结束时误套用窗口坐标。相关真实窗口回归见框架的 [traffic_lights_fullscreen_darwin_test.go](https://github.com/DebuNeko233/mygo/blob/87f9e9bf55f35fabb608603184b2861d49a16e80/internal/e2e/traffic_lights_fullscreen_darwin_test.go)，覆盖过渡中缩放与可见性、取消和重新进入、关闭及显式隐藏选项、普通/内嵌标题栏及原生 UI/WebView 的完整全屏往返。
@@ -50,7 +52,7 @@ macOS 窗口层记录进入及退出全屏的过渡状态：过渡期间由 AppK
 
 macOS 字形位图上下文同时设置允许与启用字体平滑，避免只请求平滑时普通字形、各亮度档位和显式加粗全部相同。常规文本保留系统平滑偏好，显式 `Thicken` 强制平滑，`Flat` 与彩色字形保持各自路径；字形度量与终端网格不变。权限名称测试保留上游 `bf9b5cbfd53cece4c5a74d9e0ba4972c651d0644` 对 macOS 27 的命名适配。
 
-MyGo fork 保留歌词绘制层缓存能力（包括 `DrawCached`）和 macOS 帧就绪改动。项目独立不要求移除所有第三方来源或改写模块导入；禁止借此顺手删除已依赖的 fork 能力。
+MyGo fork 基于官方 `v0.11.1`，已同步至 [`e577a4d7`](https://github.com/egoist/mygo/commit/e577a4d76f94326295a74b8d543c10faebe784f0)，仍使用每帧构建视图的 UI。升级至 1.0 时需按[迁移指南](https://github.com/egoist/mygo/blob/v1.0.0-beta.12/docs/ui/migration.md)重新核对状态绑定、事件与清理时机。当前 fork 保留歌词绘制层缓存能力（包括 `DrawCached`）和 macOS 帧就绪改动。`DrawCached` 在复用渲染结果的同时保留字形与遮罩资源，使其他窗口重排图集后仍可正确捕获画布；普通 `Draw` 会使此前的缓存失效。软件 Tester 在仅重绘的姿态动画中读取实时裁剪边界，不沿用上次布局提交的位置。项目独立不要求移除所有第三方来源或改写模块导入；禁止借此顺手删除已依赖的 fork 能力。
 
 更新框架或回归官方需要证明 API 可用、缓存失效和资源释放正确、原生帧调度无可观察退化，并完成相关平台验证。性能对照固定硬件、场景和采样方法，不以测试总耗时证明 GPU 性能。具体界面生命周期见[UI 手册](ui-development.md)。
 
