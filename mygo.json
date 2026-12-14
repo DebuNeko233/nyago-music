@@ -2,7 +2,7 @@
   "name": "Nyago Music",
   "identifier": "io.github.debuneko233.nyagomusic",
   "slug": "nyago-music",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "out": "build",
   "urlSchemes": ["orpheus"],
   "fileAssociations": [
