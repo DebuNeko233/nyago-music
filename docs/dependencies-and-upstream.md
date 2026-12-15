@@ -13,7 +13,7 @@
 | 字幕原生库资源 | 本仓库 `sherpa-onnx-2.0.1` 资源发行 | [生成器](../scripts/sherpa/main.go)、[生成清单](../internal/features/speech/natives.go) |
 | MyGo require | `github.com/egoist/mygo v0.11.1` | [go.mod](../go.mod) |
 | 实际 MyGo 实现 | `github.com/DebuNeko233/mygo v0.10.1-0.20261212120136-79a47b0d0059` | go.mod 的 replace |
-| Go 工具链 | `go 1.27.4` | go.mod |
+| Go 工具链 | `go 1.27.5` | go.mod |
 
 这些是当前仓库状态，不是“永远最新”的承诺。未来版本由本项目独立决定；原项目发布新版本不构成本项目必须同步的理由。历史功能分支保留记录，不作为新贡献默认基线。
 

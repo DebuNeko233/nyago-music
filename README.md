@@ -58,7 +58,7 @@ Windows/Linux 位置和开发版隔离规则见[数据目录](docs/data-lifecycl
 
 ## 构建
 
-工具链版本以 `go.mod` 为准，当前要求 Go 1.27.4。
+工具链版本以 `go.mod` 为准，当前要求 Go 1.27.5。
 
 ```bash
 go tool mygo dev     # 开发模式运行

@@ -1,10 +1,10 @@
-Audio metadata writing uses go-taglib v0.15.0, including its unmodified
+Audio metadata writing uses go-taglib v0.15.1, including its unmodified
 TagLib 2.1.1 WebAssembly binary. No external ffmpeg or TagLib installation is
 required. The library is licensed under LGPL 2.1; see the accompanying text.
 
 Source and corresponding build instructions:
-https://github.com/sentriz/go-taglib/tree/v0.15.0
-https://github.com/sentriz/go-taglib/tree/v0.15.0/build
+https://github.com/sentriz/go-taglib/tree/v0.15.1
+https://github.com/sentriz/go-taglib/tree/v0.15.1/build
 https://github.com/taglib/taglib/tree/v2.1.1
 
 To use a rebuilt TagLib binary when building this application, add:

@@ -13,7 +13,7 @@ go env GOOS GOARCH CGO_ENABLED
 go list -m github.com/egoist/mygo
 ```
 
-当前 [go.mod](../go.mod)要求 Go `1.27.4`，并将 MyGo CLI 声明为 Go tool。以目标提交的模块文件为准，使用 `go tool mygo`，避免调用 PATH 上另一个版本的工具。
+当前 [go.mod](../go.mod)要求 Go `1.27.5`，并将 MyGo CLI 声明为 Go tool。以目标提交的模块文件为准，使用 `go tool mygo`，避免调用 PATH 上另一个版本的工具。
 
 首次工具链和模块下载需要网络。失败时先区分 DNS、代理、权限和版本问题，不删除校验和或悄悄更改依赖。普通开发不修改全局 Go 配置。
 
