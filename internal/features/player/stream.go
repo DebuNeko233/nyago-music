@@ -287,8 +287,10 @@ func (s *mp3Stream) SetPosition(frame int64) error {
 	// The frame to decode from, and where its bytes are, which is unknown:
 	// the bytes are spread over the song in proportion to the frames.
 	off := s.start
-	if s.frames > 0 {
-		from := max(frame-preroll, 0)
+	// The start is known even when a stream has no declared size. A
+	// restart must not wait for EOF just to multiply the size by zero.
+	if s.frames > 0 && frame > preroll {
+		from := frame - preroll
 		size := s.dl.size
 		if size <= 0 {
 			size = s.dl.waitFor(math.MaxInt64)

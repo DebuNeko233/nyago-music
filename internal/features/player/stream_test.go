@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"netease-music-mygo/internal/features/netease"
@@ -754,4 +755,30 @@ func TestMP3SeekBackToTheStart(t *testing.T) {
 	if d := maxDiff(buf[:n], ref); d > 1e-4 {
 		t.Errorf("played from the start off by up to %.3f", d)
 	}
+}
+
+// Returning to the beginning only needs the buffered MP3 header and frames,
+// even when the URL response omitted the file size.
+func TestRestartMP3WithoutSize(t *testing.T) {
+	b := song(t)
+	synctest.Test(t, func(t *testing.T) {
+		d := downloaded(b[:len(b)/2])
+		d.done, d.size, d.length = false, -1, -1
+		defer d.Close()
+		s, err := openMP3StreamSpectrum(d, 5000, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := make(chan error, 1)
+		go func() { result <- s.SetPosition(0) }()
+		synctest.Wait()
+		select {
+		case err := <-result:
+			if err != nil {
+				t.Fatal(err)
+			}
+		default:
+			t.Error("returning to cached start waited for the entire song")
+		}
+	})
 }

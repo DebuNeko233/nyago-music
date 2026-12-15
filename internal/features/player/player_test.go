@@ -652,3 +652,63 @@ func TestResumeUnknownDecoderLengthPreservesPosition(t *testing.T) {
 type unknownLengthSilence struct{ silence }
 
 func (unknownLengthSilence) Len() int64 { return -1 }
+
+// A paused restore at the boundary restarts in place. Just inside the
+// opening interval the same button follows the previous shuffled slot.
+func TestPreviousRestartBoundary(t *testing.T) {
+	p := New(func(func()) {})
+	defer p.Close()
+	p.SuspendCache()
+	p.Restore(Session{Queue: []netease.Track{{ID: 1}, {ID: 2}, {ID: 3}},
+		Order: []int{2, 0, 1}, At: 1, Shuffle: true, Position: 3000})
+	revision := p.QueueRevision()
+	var positions []time.Duration
+	p.Changed = func() { positions = append(positions, p.Position()) }
+	p.Prev()
+	if p.Current().ID != 1 || p.Playing() || p.Position() != 0 || p.StepDirection() != 0 ||
+		p.QueueRevision() != revision || !slices.Equal(positions, []time.Duration{0}) {
+		t.Fatalf("restart changed the paused selection or did not publish the seek: %v", positions)
+	}
+	p.Seek(3*time.Second - time.Millisecond)
+	p.Prev()
+	if p.Current().ID != 3 || p.StepDirection() != -1 {
+		t.Fatal("previous during the opening did not follow shuffle order")
+	}
+}
+
+// An immediate second press skips even before the first seek fades out.
+// The delayed seek must not revive the outgoing track.
+func TestPreviousDuringSeek(t *testing.T) {
+	ch, p := posted()
+	defer p.Close()
+	Cue(p, []netease.Track{{ID: 1}, {ID: 2}})
+	p.out.Seek(30 * time.Second)
+	p.Prev()
+	if p.Position() != 0 || p.Current().ID != 1 || !p.Playing() {
+		t.Fatal("playing track did not immediately reflect the restart")
+	}
+	// Keep the next load offline without disturbing the pending audio seek.
+	p.cacheChanging = true
+	p.Prev()
+	next(t, ch)
+	if p.Current().ID != 2 || p.StepDirection() != -1 {
+		t.Fatal("second press did not keep the previous track selected")
+	}
+}
+
+// A retry scheduled before a restart must load from the newly selected position.
+func TestPreviousDuringRetry(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		posts := make(chan func(), 1)
+		p := &Player{post: func(fn func()) { posts <- fn }}
+		Cue(p, []netease.Track{{ID: 1}, {ID: 2}})
+		p.SuspendCache()
+		Hold(p, 12*time.Second)
+		p.retry(0, p.Position(), netease.ErrRiskControl)
+		p.Prev()
+		(<-posts)()
+		if p.Current().ID != 1 || p.Position() != 0 || !p.Playing() {
+			t.Fatal("retry undid the restart")
+		}
+	})
+}

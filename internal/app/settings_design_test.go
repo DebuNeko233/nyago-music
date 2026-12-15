@@ -125,6 +125,11 @@ func TestSettingsDesignResizeAndScroll(t *testing.T) {
 	if a.settings.Normalize == before {
 		t.Fatal("playback control unusable at minimum size")
 	}
+	beforeRestart := a.settings.RestartOnPrevious
+	clickSettingsSwitch(t, tt, "按「上一首」先回到开头")
+	if a.settings.RestartOnPrevious == beforeRestart {
+		t.Fatal("previous button preference unusable at minimum size")
+	}
 	field, ok := tt.Find("搜索设置")
 	if !ok {
 		t.Fatal("search disappeared after resize")
@@ -162,7 +167,7 @@ func TestSettingsDesignFrames(t *testing.T) {
 			if dark {
 				appearance = "dark"
 			}
-			for _, page := range []string{"通用", "外观", "桌面歌词", "缓存", "search"} {
+			for _, page := range []string{"通用", "播放", "外观", "桌面歌词", "缓存", "search"} {
 				if page == "search" {
 					tt.Key(ui.Cmd, ui.KeyF)
 					tt.Type("描边")

@@ -94,8 +94,7 @@ func (a *app) start() {
 	a.pl = player.New(a.post, a.postResource)
 	a.initLocalMusic()
 	a.initOffline()
-	a.pl.Quality = func() string { return a.settings.Quality }
-	a.pl.Normalize = func() bool { return a.settings.Normalize }
+	a.bindPlayerSettings()
 	a.pl.Cache = newSongCache(a.settings)
 	a.pl.Changed = func() {
 		a.syncDockMenu()
@@ -121,6 +120,12 @@ func (a *app) start() {
 	if a.startup.show {
 		a.showMain()
 	}
+}
+
+func (a *app) bindPlayerSettings() {
+	a.pl.Quality = func() string { return a.settings.Quality }
+	a.pl.Normalize = func() bool { return a.settings.Normalize }
+	a.pl.RestartOnPrevious = func() bool { return a.settings.RestartOnPrevious }
 }
 
 // Startup keeps one opening intent across account and queue restoration.

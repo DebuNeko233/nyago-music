@@ -37,6 +37,18 @@ func TestPureLyricsSettingsCompatibility(t *testing.T) {
 	}
 }
 
+// A pre-existing settings file gets the same restart behavior as a new installation.
+func TestRestartOnPreviousLegacySettings(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "settings.json")
+	if err := os.WriteFile(path, []byte(`{"quality":"lossless"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, ok := Load(path)
+	if !ok || !s.RestartOnPrevious || s.Quality != "lossless" {
+		t.Fatal("legacy settings lost the quality or did not enable restart")
+	}
+}
+
 // Settings input cannot redirect later writes through a JSON field resembling its storage path.
 func TestSettingsStoragePathIsNotJSON(t *testing.T) {
 	root := t.TempDir()

@@ -88,6 +88,8 @@ type Player struct {
 	// Normalize reports whether to even out the loudness of tracks, as
 	// the settings say.
 	Normalize func() bool
+	// RestartOnPrevious reads the preference at command time. Enabled if unset.
+	RestartOnPrevious func() bool
 	// Cache keeps the songs played, if set.
 	Cache *Cache
 	// LocalPath resolves a library ID on the main thread before a worker opens it.
@@ -797,7 +799,7 @@ func (p *Player) AudioOpener() (open func() (Audio, error), err error) {
 // current track is among them, -1 for none.
 func (p *Player) PlayOrder() ([]int, int) { return p.order, p.at }
 
-// AdjacentTracks returns the read-only tracks Next and Prev would select.
+// AdjacentTracks returns the neighboring tracks in play order.
 // At the end of a radio, Next must wait for the feed.
 func (p *Player) AdjacentTracks() (next, prev *netease.Track) {
 	if p.at < 0 || p.at >= len(p.order) {
@@ -847,10 +849,19 @@ func (p *Player) nextIndex() int {
 	return 0
 }
 
-// Prev plays the track before this one, however far this one has played:
-// once a few seconds in, going back to its start only kept the listener
-// pressing twice.
+// Prev restarts the current song once three seconds in. Position already
+// reflects a pending seek, so another press can skip even during fade-out.
 func (p *Player) Prev() {
+	if p.track != nil && !p.awaiting && p.err == "" && p.Position() >= 3*time.Second &&
+		(p.RestartOnPrevious == nil || p.RestartOnPrevious()) {
+		p.Seek(0)
+		return
+	}
+	p.SkipPrevious()
+}
+
+// SkipPrevious moves directly to the preceding entry, as a cover swipe does.
+func (p *Player) SkipPrevious() {
 	if len(p.order) == 0 {
 		return
 	}
@@ -951,6 +962,9 @@ func (p *Player) Seek(t time.Duration) {
 	p.seekRevision++
 	if p.out == nil {
 		p.pending = t
+		if p.track != nil {
+			p.sync()
+		}
 		return
 	}
 	out := p.out
@@ -1317,7 +1331,7 @@ func (p *Player) loadTrack(at, skipped int, play bool, from time.Duration, local
 			}
 			p.loading = false
 			if err != nil {
-				p.failed(p.at, skipped, t, from, err)
+				p.failed(p.at, skipped, t, p.pending, err)
 				return
 			}
 			if s == nil {
@@ -1469,10 +1483,14 @@ func (p *Player) retry(skipped int, from time.Duration, err error) {
 	p.retrying = true
 	p.loading = true
 	p.buffering = true
-	gen, tries := p.gen, p.tries
+	gen, tries, seek := p.gen, p.tries, p.seekRevision
 	time.AfterFunc(loadGap(tries, err), func() {
 		p.post(func() {
 			if gen == p.gen {
+				// A restart or manual seek during backoff supersedes the saved position.
+				if p.seekRevision != seek {
+					from = p.Position()
+				}
 				p.loadSkipping(p.at, skipped, p.playing, from)
 			}
 		})

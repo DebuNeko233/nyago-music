@@ -7,6 +7,7 @@ package app
 import (
 	"fmt"
 	"math"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"netease-music-mygo/internal/features/netease"
 	"netease-music-mygo/internal/features/player"
+	"netease-music-mygo/internal/features/preferences"
 	playbackview "netease-music-mygo/internal/ui/view/playback"
 )
 
@@ -151,25 +153,53 @@ func TestLyricsPaneBeforePlayer(t *testing.T) {
 	}
 }
 
-// 上一首 plays the song before, however far this one has played: a few
-// seconds in, it went back to this one's start, and took a second click.
+// The first press restarts without changing tracks. A second press or
+// disabling restart in settings immediately restores direct navigation.
 func TestPrevGoesBackASong(t *testing.T) {
+	isolateUserData(t)
 	a := newTestApp()
+	defer a.pl.Close()
 	a.settings = defaultSettings()
-	player.Cue(a.pl, []netease.Track{{ID: 1, Name: "一", Duration: 200000}, {ID: 2, Name: "二", Duration: 200000}})
+	a.settings.Path = filepath.Join(t.TempDir(), "settings.json")
+	a.bindPlayerSettings()
+	a.pl.SuspendCache()
+	a.pl.PlayQueue([]netease.Track{{ID: 1, Name: "一", Duration: 200000}, {ID: 2, Name: "二", Duration: 200000}}, 0)
 	player.SetLyrics(a.pl, nil)
-	player.Hold(a.pl, 30*time.Second)
+	a.pl.Seek(30 * time.Second)
 	a.playbackState.Open = true
 	tt := ui.NewTester(a.view, 1200, 800)
 	tt.Frame()
 	tt.Advance(time.Second)
 	tt.Frame()
-	if err := tt.Click("上一首"); err != nil {
-		t.Fatal(err)
+	previous := func() {
+		t.Helper()
+		if err := tt.Click("上一首"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
 	}
-	tt.Frame()
+	previous()
+	if a.pl.Current().ID != 1 || a.pl.Position() != 0 || !a.pl.Playing() {
+		t.Fatal("first press did not restart the current song")
+	}
+	previous()
 	if id := a.pl.Current().ID; id != 2 {
-		t.Errorf("playing %d, want the one before, 2", id)
+		t.Fatalf("playing %d, want the one before, 2", id)
+	}
+	a.pl.Seek(30 * time.Second)
+	window := ui.NewTester(a.views.settings.Build, 640, 420)
+	window.Key(ui.Cmd, ui.KeyF)
+	window.Type("从头播放")
+	window.Frame()
+	clickSettingsSwitch(t, window, "按「上一首」先回到开头")
+	preferences.Flush()
+	saved, ok := preferences.Load(a.settings.Path)
+	if !ok || saved.RestartOnPrevious || a.pl.Position() != 30*time.Second {
+		t.Fatal("disabling restart did not persist or moved playback")
+	}
+	previous()
+	if a.pl.Current().ID != 1 || a.pl.StepDirection() != -1 {
+		t.Fatal("disabled restart did not skip directly")
 	}
 }
 
