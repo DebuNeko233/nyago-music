@@ -546,8 +546,14 @@ func (a *View) sections(c *ui.Context, p components.Palette) []settingsSection {
 
 	add("playback", "播放", components.IconVolume, func(row Row, block Block) {
 
-		row("音质", "无损与 Hi-Res 需要黑胶 VIP，没有时播放所能播放的最高音质；下一首歌曲开始生效", func() {
+		row("音质", "无损与 Hi-Res 需黑胶 VIP，受限时自动降档。下一首生效", func() {
 			if a.qualitySelect(c.Key("quality"), &s.Quality, "音质") {
+				a.Changed()
+			}
+		})
+		row("音量均衡", "根据网易云音乐测得的响度，平衡歌曲间的音量", func() {
+			if ui.Switch(c.Key("normalize"), &s.Normalize).Label("音量均衡").Changed() {
+				a.NormalizeVolume()
 				a.Changed()
 			}
 		})
@@ -557,19 +563,13 @@ func (a *View) sections(c *ui.Context, p components.Palette) []settingsSection {
 				a.Changed()
 			}
 		})
-		row("间奏时显示热评", "前奏、间奏与尾奏时，歌词处换成这首歌的热门评论", func() {
+		row("间奏时显示热评", "在前奏、间奏和尾奏时用热门评论替换歌词", func() {
 			if ui.Switch(c.Key("hot-comments"), &s.HotComments).Label("间奏时显示热评").Changed() {
 				a.Changed()
 			}
 		})
 		row("纯净歌词", "隐藏制作署名和标题信息，只显示歌词正文与翻译", func() {
 			if ui.Switch(c.Key("pure-lyrics"), &s.PureLyrics).Label("纯净歌词").Changed() {
-				a.Changed()
-			}
-		})
-		row("音量均衡", "按网易云音乐测得的响度调整每首歌的音量，让歌曲听起来一样响", func() {
-			if ui.Switch(c.Key("normalize"), &s.Normalize).Label("音量均衡").Changed() {
-				a.NormalizeVolume()
 				a.Changed()
 			}
 		})

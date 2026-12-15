@@ -125,6 +125,11 @@ func TestSettingsDesignResizeAndScroll(t *testing.T) {
 	if a.settings.Normalize == before {
 		t.Fatal("playback control unusable at minimum size")
 	}
+	beforeRestart := a.settings.RestartOnPrevious
+	clickSettingsSwitch(t, tt, "按「上一首」先回到开头")
+	if a.settings.RestartOnPrevious == beforeRestart {
+		t.Fatal("previous button preference unusable at minimum size")
+	}
 	field, ok := tt.Find("搜索设置")
 	if !ok {
 		t.Fatal("search disappeared after resize")
