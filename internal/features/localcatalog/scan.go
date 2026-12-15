@@ -112,6 +112,15 @@ func Scan(catalog *Catalog, present map[string]struct{}) (bool, string) {
 			present[path] = struct{}{}
 			i, exists := known[path]
 			if exists && catalog.Songs[i].Stamp == info.ModTime().UnixNano() && catalog.Songs[i].Size == info.Size() {
+				// Repair old entries without replacing edited tags or identity.
+				if catalog.Songs[i].Track.Duration <= 0 {
+					if duration, err := player.LocalDuration(path); err == nil && duration.Milliseconds() > 0 {
+						catalog.Songs[i].Track.Duration = duration.Milliseconds()
+						updated++
+					} else {
+						failed++
+					}
+				}
 				return nil
 			}
 			song, ok := inspectSongWithInfo(path, info)

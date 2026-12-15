@@ -39,6 +39,7 @@ type CacheServices struct {
 	Post                   func(func())
 	PostResource           func(func(), func())
 	Player                 *player.Player
+	PendingMaintenance     <-chan struct{}
 	Browse, Images         *diskcache.Store
 	Commit                 func(string) error
 	NewCache               func() *player.Cache
@@ -66,6 +67,10 @@ func (m *CacheSettings) Change(plan CacheChange, s CacheServices) error {
 	}
 	go func() {
 		defer cancel()
+		// Finish earlier limit and clear commands before freezing this directory.
+		if s.PendingMaintenance != nil {
+			<-s.PendingMaintenance
+		}
 		unblock := cache.Quiesce()
 		resumeBrowse, err := browse.Suspend()
 		resumeImages := func(string) {}

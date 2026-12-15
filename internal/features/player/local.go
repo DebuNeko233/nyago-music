@@ -112,8 +112,16 @@ func localDuration(s stream) (time.Duration, error) {
 			return 0, err
 		}
 	}
-	rate := int64(s.SampleRate())
-	return time.Duration(frames/rate)*time.Second + time.Duration(frames%rate)*time.Second/time.Duration(rate), nil
+	return frameDuration(frames, s.SampleRate()), nil
+}
+
+// Split whole seconds before scaling so long, high-rate files do not overflow.
+func frameDuration(frames int64, sampleRate int) time.Duration {
+	rate := int64(sampleRate)
+	if rate <= 0 || frames <= 0 {
+		return 0
+	}
+	return time.Duration(frames/rate)*time.Second + time.Duration(frames%rate)*time.Second/time.Duration(rate)
 }
 
 // ReloadLocalLyrics applies an explicit match without changing the audio.

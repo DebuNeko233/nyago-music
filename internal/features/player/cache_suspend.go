@@ -10,9 +10,9 @@ package player
 // trackLocked registers a download before it can open or use cache files.
 func (c *Cache) trackLocked(d *download) {
 	if c.active == nil {
-		c.active = map[*download]struct{}{}
+		c.active = map[*download]string{}
 	}
-	c.active[d] = struct{}{}
+	c.active[d] = d.part // immutable snapshot, never take d.mu under c.mu
 	d.cache = c
 	d.onRelease = func() {
 		c.mu.Lock()

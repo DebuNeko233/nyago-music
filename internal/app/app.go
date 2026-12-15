@@ -140,7 +140,8 @@ type app struct {
 	settings      settings
 	settingsWin   *mygo.Window
 	cacheSettings settingsvm.CacheSettings
-	updates       bool // the update plugin is used (useUpdater)
+	cacheWork     chan struct{} // ordered completion of song cache maintenance
+	updates       bool          // the update plugin is used (useUpdater)
 
 	restored        bool // playback picked up where it was left
 	sessionSave     sessionstore.Saver

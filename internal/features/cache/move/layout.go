@@ -12,7 +12,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 
 	diskcache "netease-music-mygo/internal/features/cache/disk"
 )
@@ -37,8 +36,6 @@ type cacheFile struct {
 	source, name string
 	reused       bool
 }
-
-var entryName = regexp.MustCompile(`^[a-f0-9]{64}-[a-f0-9]{64}\.entry$`)
 
 // MoveLayoutWithOptions publishes a new root. shared publishes only managed children,
 // for the system cache root.
@@ -160,7 +157,7 @@ func entryFiles(dir string) ([]string, error) {
 	}
 	var names []string
 	for _, entry := range entries {
-		if entry.Type().IsRegular() && entryName.MatchString(entry.Name()) {
+		if entry.Type().IsRegular() && diskcache.IsEntryName(entry.Name()) {
 			names = append(names, entry.Name())
 		}
 	}

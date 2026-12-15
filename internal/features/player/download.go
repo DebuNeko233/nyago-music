@@ -48,7 +48,7 @@ type download struct {
 	finished chan struct{}
 
 	part string
-	keep func(part string, n int64) (string, bool)
+	keep publishAudio
 	temp bool // system temporary file; a write failure here cannot spill again
 
 	// The worker and each reader hold one reference. The last to go closes
@@ -65,14 +65,17 @@ type byteRange struct {
 	start, end int64 // end is exclusive
 }
 
+// publishAudio hands back a reader and the path to unlink on close, if temporary.
+type publishAudio func(part string, n int64) (reader *os.File, temporary string, err error)
+
 // startDownload fetches url into part or a temporary buffer.
-func startDownload(url string, size int64, part *os.File, keep func(string, int64) (string, bool)) *download {
+func startDownload(url string, size int64, part *os.File, keep publishAudio) *download {
 	d := newDownload(url, size, part, keep)
 	d.start()
 	return d
 }
 
-func newDownload(url string, size int64, part *os.File, keep func(string, int64) (string, bool)) *download {
+func newDownload(url string, size int64, part *os.File, keep publishAudio) *download {
 	d := &download{url: url, size: size, length: size, users: 2, finished: make(chan struct{})}
 	d.cond.L = &d.mu
 	if size <= 0 {
@@ -463,13 +466,8 @@ func (d *download) hand() error {
 		d.file, d.spans, d.n = nil, nil, 0
 		return fmt.Errorf("close downloaded audio before caching: %w", err)
 	}
-	path, ok := d.keep(d.part, d.n)
-	if ok {
-		d.part = ""
-	} else {
-		d.part = path
-	}
-	f, err := os.Open(path)
+	f, temporary, err := d.keep(d.part, d.n)
+	d.part = temporary
 	if err != nil {
 		d.file, d.spans, d.n = nil, nil, 0
 		return err

@@ -38,7 +38,7 @@ type Cache struct {
 	blocked bool
 	// active counts what is being fetched into the folder, so that a move
 	// may stop every one of them first.
-	active map[*download]struct{}
+	active map[*download]string
 }
 
 // NewCache returns a cache in dir of limit bytes.
@@ -60,6 +60,9 @@ func (c *Cache) stopped() bool {
 func (c *Cache) SetLimit(limit int64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.blocked {
+		return
+	}
 	c.limit = limit
 	c.spare = 0
 	c.pruneLocked("", 0)
@@ -105,12 +108,13 @@ func (c *Cache) lookup(id int64, level string) (*download, *netease.Stream, bool
 		return nil, nil, false
 	}
 	at := max(slices.Index(netease.Levels, level), 0)
-	for i, lv := range netease.Levels {
-		asked := ""
-		if i < at {
-			asked = level
+	for _, lv := range netease.Levels[at:] {
+		if dl, info := c.openKept(id, lv, ""); dl != nil {
+			return dl, info, true
 		}
-		if dl, info := c.openKept(id, lv, asked); dl != nil {
+	}
+	for _, lv := range slices.Backward(netease.Levels[:at]) {
+		if dl, info := c.openKept(id, lv, level); dl != nil {
 			return dl, info, true
 		}
 	}
@@ -141,16 +145,12 @@ func (c *Cache) lookupOffline(id int64, level string) (*download, *netease.Strea
 func (c *Cache) openKept(id int64, level, asked string) (*download, *netease.Stream) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.blocked {
+	if c.blocked || c.limit <= 0 {
 		return nil, nil
 	}
 	key := cacheKey(id, level)
-	meta, err := os.ReadFile(filepath.Join(c.dir, key+".json"))
-	if err != nil {
-		return nil, nil
-	}
-	var kept keptSong
-	if json.Unmarshal(meta, &kept) != nil || !keepable(level, kept.Type) || (asked != "" && kept.Asked != asked) {
+	kept, err := readKept(c.dir, key, level)
+	if err != nil || (asked != "" && kept.Asked != asked) {
 		return nil, nil
 	}
 	st := kept.Stream
@@ -159,6 +159,9 @@ func (c *Cache) openKept(id int64, level, asked string) (*download, *netease.Str
 		return nil, nil
 	}
 	path := filepath.Join(c.dir, name)
+	if fi, err := os.Lstat(path); err != nil || !fi.Mode().IsRegular() {
+		return nil, nil
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, nil
@@ -192,12 +195,12 @@ func (c *Cache) download(id int64, level string, st *netease.Stream) *download {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var d *download
-	d = newDownload(st.URL, st.Size, c.part(st), func(path string, n int64) (string, bool) {
+	d = newDownload(st.URL, st.Size, c.part(st), func(path string, n int64) (*os.File, string, error) {
 		resolved := *st
 		if d.format != "" {
 			resolved.Type = d.format
 		}
-		return c.keep(id, level, &resolved, path, n)
+		return c.publish(id, level, &resolved, path, n)
 	})
 	c.trackLocked(d)
 	d.start()
@@ -214,21 +217,32 @@ func (c *Cache) part(st *netease.Stream) *os.File {
 	if os.MkdirAll(c.dir, 0o700) != nil {
 		return nil
 	}
-	f, err := os.CreateTemp(c.dir, "*.part")
+	f, err := os.CreateTemp(c.dir, "nyago-*.part")
 	if err != nil {
 		return nil
 	}
 	return f
 }
 
-// keep keeps the song of the stream st, n bytes, from the file part, which
+// Keep the cache locked until the reader owns its handle. Otherwise a clear
+// or replacement could remove the published path before playback reopened it.
+func (c *Cache) publish(id int64, asked string, st *netease.Stream, part string, n int64) (*os.File, string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	path, kept := c.keepLocked(id, asked, st, part, n)
+	f, err := os.Open(path)
+	if kept {
+		return f, "", err
+	}
+	return f, path, err
+}
+
+// keepLocked keeps the song of the stream st, n bytes, from the file part, which
 // is closed, and drops what is over the limit then. It returns where the
 // song is: kept, or still at part. asked is the level it was asked for,
 // kept beside the one served so that asking for it again finds it.
-func (c *Cache) keep(id int64, asked string, st *netease.Stream, part string, n int64) (string, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.blocked || c.limit <= 0 || n > c.limit/4 {
+func (c *Cache) keepLocked(id int64, asked string, st *netease.Stream, part string, n int64) (string, bool) {
+	if id <= 0 || c.blocked || c.limit <= 0 || n > c.limit/4 {
 		return part, false
 	}
 	kept := keptSong{Stream: *st, Asked: asked}
@@ -246,9 +260,16 @@ func (c *Cache) keep(id int64, asked string, st *netease.Stream, part string, n 
 	}
 	key := cacheKey(id, kept.Level)
 	metaPath := filepath.Join(c.dir, key+".json")
-	previous, _ := os.ReadFile(metaPath)
+	old, readErr := readKept(c.dir, key, kept.Level)
+	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
+		return part, false // never replace unrelated metadata
+	}
 	path := filepath.Join(c.dir, key+"."+kept.Type)
-	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+	if info, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		if err != nil || !info.Mode().IsRegular() ||
+			(old.Type != kept.Type && !os.SameFile(c.bad[path], info)) {
+			return part, false // unregistered file with a colliding name
+		}
 		// Keep the old audio readable until its metadata is replaced. This
 		// also works when Windows has an active reader of the original file.
 		kept.File = fmt.Sprintf("%s-%d.%s", key, time.Now().UnixNano(), kept.Type)
@@ -286,8 +307,7 @@ func (c *Cache) keep(id int64, asked string, st *netease.Stream, part string, n 
 	}
 	delete(c.used, path)
 	delete(c.bad, path)
-	var old keptSong
-	if json.Unmarshal(previous, &old) == nil && keepable(kept.Level, old.Type) {
+	if readErr == nil {
 		if name := old.audioName(key); name != "" && name != filepath.Base(path) {
 			c.remove(filepath.Join(c.dir, name))
 		}
@@ -339,6 +359,47 @@ type cachedSong struct {
 	bad  bool
 }
 
+// readKept accepts only a regular sidecar for this exact cache key.
+func readKept(dir, key, level string) (keptSong, error) {
+	path := filepath.Join(dir, key+".json")
+	info, err := os.Lstat(path)
+	if err != nil {
+		return keptSong{}, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 1<<20 {
+		return keptSong{}, os.ErrInvalid
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return keptSong{}, err
+	}
+	var kept keptSong
+	if json.Unmarshal(data, &kept) != nil || kept.Size < 0 || kept.Level != level ||
+		!keepable(level, kept.Type) || kept.audioName(key) == "" {
+		return keptSong{}, os.ErrInvalid
+	}
+	return kept, nil
+}
+
+// A replaced copy may still exist under the same key while Windows has
+// an open reader. Only accept the exact base name or our numbered variant.
+func songKey(base string) (key, level string, ok bool) {
+	stem := strings.TrimSuffix(base, filepath.Ext(base))
+	id, rest, ok := strings.Cut(stem, "-")
+	n, err := strconv.ParseInt(id, 10, 64)
+	if !ok || err != nil || n <= 0 || strconv.FormatInt(n, 10) != id {
+		return "", "", false
+	}
+	level, stamp, numbered := strings.Cut(rest, "-")
+	if numbered {
+		v, err := strconv.ParseInt(stamp, 10, 64)
+		if err != nil || v <= 0 || strconv.FormatInt(v, 10) != stamp {
+			return "", "", false
+		}
+	}
+	return id + "-" + level, level, keepable(level, strings.TrimPrefix(filepath.Ext(base), "."))
+}
+
 func (c *Cache) songs() ([]cachedSong, error) {
 	entries, err := os.ReadDir(c.dir)
 	if errors.Is(err, os.ErrNotExist) {
@@ -346,8 +407,8 @@ func (c *Cache) songs() ([]cachedSong, error) {
 	}
 	var out []cachedSong
 	for _, e := range entries {
-		ext := filepath.Ext(e.Name())
-		if !e.Type().IsRegular() || !audioformat.Canonical(strings.TrimPrefix(ext, ".")) {
+		key, level, ok := songKey(e.Name())
+		if !e.Type().IsRegular() || !ok {
 			continue
 		}
 		info, statErr := e.Info()
@@ -358,16 +419,30 @@ func (c *Cache) songs() ([]cachedSong, error) {
 			continue
 		}
 		path := filepath.Join(c.dir, e.Name())
+		bad := os.SameFile(c.bad[path], info)
+		if !bad {
+			kept, readErr := readKept(c.dir, key, level)
+			if readErr != nil || filepath.Ext(e.Name()) != "."+kept.Type {
+				if readErr != nil && !errors.Is(readErr, os.ErrNotExist) && !errors.Is(readErr, os.ErrInvalid) {
+					err = errors.Join(err, readErr)
+				}
+				continue
+			}
+		}
 		used := info.ModTime()
 		if recent := c.used[path]; recent.After(used) {
 			used = recent
 		}
-		out = append(out, cachedSong{path, info.Size(), used, os.SameFile(c.bad[path], info)})
+		out = append(out, cachedSong{path, info.Size(), used, bad})
 	}
 	return out, err
 }
 
 func (c *Cache) remove(path string) bool {
+	// The previous sidecar can point to a path replaced by a directory or link.
+	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
+		return false
+	}
 	if !removeCacheFile(path) {
 		return false
 	}
@@ -381,19 +456,13 @@ func (c *Cache) remove(path string) bool {
 // may invalidate it. Cache callers hold mu through this check and removal.
 func removeSongMetadata(path string) {
 	base := filepath.Base(path)
-	key := strings.TrimSuffix(base, filepath.Ext(base))
-	if prefix, suffix, ok := strings.Cut(key, "-"); ok {
-		if level, stamp, ok := strings.Cut(suffix, "-"); ok {
-			if _, err := strconv.ParseInt(stamp, 10, 64); err == nil {
-				key = prefix + "-" + level
-			}
-		}
+	key, level, ok := songKey(base)
+	if !ok {
+		return
 	}
-	meta := filepath.Join(filepath.Dir(path), key+".json")
-	b, err := os.ReadFile(meta)
-	var kept keptSong
-	if err == nil && json.Unmarshal(b, &kept) == nil && kept.audioName(key) == base {
-		removeCacheFile(meta)
+	dir := filepath.Dir(path)
+	if kept, err := readKept(dir, key, level); err == nil && kept.audioName(key) == base {
+		removeCacheFile(filepath.Join(dir, key+".json"))
 	}
 }
 
@@ -442,13 +511,31 @@ func (c *Cache) pruneLocked(keep string, added int64) {
 	}
 }
 
-// dropParts removes the files of songs that never all came in, left by an
-// app that quit as they came: one coming in is written to every moment.
+// Only retire abandoned app downloads. A stalled active download can be
+// older than the grace period. Directory names must never become glob patterns.
 func (c *Cache) dropParts() {
-	parts, _ := filepath.Glob(filepath.Join(c.dir, "*.part"))
-	for _, path := range parts {
-		if info, err := os.Stat(path); err == nil && time.Since(info.ModTime()) > time.Hour {
+	entries, _ := os.ReadDir(c.dir)
+	for _, e := range entries {
+		rest, ok := strings.CutPrefix(e.Name(), "nyago-")
+		if !ok || !e.Type().IsRegular() {
+			continue
+		}
+		number, ok := strings.CutSuffix(rest, ".part")
+		if _, err := strconv.ParseUint(number, 10, 32); !ok || err != nil {
+			continue
+		}
+		path := filepath.Join(c.dir, e.Name())
+		if info, err := e.Info(); err == nil && time.Since(info.ModTime()) > time.Hour && !c.activePart(path) {
 			removeCacheFile(path)
 		}
 	}
+}
+
+func (c *Cache) activePart(path string) bool {
+	for _, part := range c.active {
+		if path == part {
+			return true
+		}
+	}
+	return false
 }

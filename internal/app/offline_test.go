@@ -5,6 +5,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"net"
 	"path/filepath"
@@ -386,15 +387,15 @@ func TestOfflineLyricsRefreshRejectsRetiredScope(t *testing.T) {
 	for _, retire := range []string{"none", "account", "cache"} {
 		t.Run(retire, func(t *testing.T) {
 			a, posts := offlineFixture(t)
-			old := lyricsRequest
-			t.Cleanup(func() { lyricsRequest = old })
-			lyricsRequest = func(int64) (string, string, string, error) { return "[00:01]Fresh", "", "", nil }
+			old := cachedLyricsRequest
+			t.Cleanup(func() { cachedLyricsRequest = old })
+			cachedLyricsRequest = func(context.Context, int64) (string, string, string, error) { return "[00:01]Fresh", "", "", nil }
 			a.browseCache.Put("7", "lyrics/1", diskcache.Encode(lyrics.Text{Original: "[00:01]Cached"}), 0)
 			_, at := a.browseCache.Read("7", "lyrics/1")
 			source := a.cachedLyricsFor("7")
 			source.Now = func() time.Time { return at.Add(8 * 24 * time.Hour) }
 			calls := 0
-			_, _, _, err := source.Load(1, func([]lyrics.Line, lyrics.Display) { calls++ })
+			_, _, _, err := source.Load(t.Context(), 1, func([]lyrics.Line, lyrics.Display) { calls++ })
 			if err != nil {
 				t.Fatal(err)
 			}

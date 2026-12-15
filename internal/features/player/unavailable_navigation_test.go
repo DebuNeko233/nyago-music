@@ -119,7 +119,6 @@ func TestUnavailableDirectSelectionResetsSearchDirection(t *testing.T) {
 // When opposite navigation overtakes a blocked load, its late unavailable
 // result cannot select another song or replace the new song's error.
 func TestUnavailableOppositeNavigationRejectsLateLoad(t *testing.T) {
-	analysisHTTP(t, nil)
 	for _, direction := range []int{-1, 1} {
 		t.Run(map[int]string{-1: "previous then next", 1: "next then previous"}[direction], func(t *testing.T) {
 			requested, release := make(chan struct{}), make(chan struct{})
@@ -136,6 +135,7 @@ func TestUnavailableOppositeNavigationRejectsLateLoad(t *testing.T) {
 			}
 			t.Cleanup(func() { songURL = old })
 			_, p := newLoadPlayer(t, nil)
+			p.FetchLyrics = noTestLyrics
 			p.postResource = func(fn, _ func()) { callbacks <- fn }
 			t.Cleanup(func() {
 				select {
@@ -176,16 +176,17 @@ func TestUnavailableOppositeNavigationRejectsLateLoad(t *testing.T) {
 // must start A's audio, rather than returning to the original song C.
 func TestPreviousUnavailableLoadsEarlierAudio(t *testing.T) {
 	data := song(t)
-	analysisHTTP(t, data)
+	server, _ := songServer(t, data)
 	old := songURL
 	songURL = func(_ context.Context, id int64, level string) (*netease.Stream, error) {
 		if id == 2 {
 			return nil, netease.ErrUnavailable
 		}
-		return &netease.Stream{URL: "https://fixture.invalid/song", Type: "mp3", Level: level, Size: int64(len(data))}, nil
+		return &netease.Stream{URL: server.URL + "/1", Type: "mp3", Level: level, Size: int64(len(data))}, nil
 	}
 	t.Cleanup(func() { songURL = old })
 	posts, p := newLoadPlayer(t, nil)
+	p.FetchLyrics = noTestLyrics
 	resume := p.SuspendCache()
 	p.PlayQueue([]netease.Track{{ID: 1}, {ID: 2}, {ID: 3}}, 2)
 	p.Prev()

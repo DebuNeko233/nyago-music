@@ -20,6 +20,9 @@ import (
 	"netease-music-mygo/internal/features/netease"
 )
 
+// Audio-only fixtures should not start external lyric requests.
+func noTestLyrics(int64) (string, string, string, error) { return "", "", "", nil }
+
 // songServer serves the song b as the stream of each track asked for, and
 // counts the requests each track got.
 func songServer(t *testing.T, b []byte) (*httptest.Server, func(id int64) int) {
@@ -153,4 +156,11 @@ func (c *Cache) prune(keep string) {
 	defer c.mu.Unlock()
 	c.spare = 0
 	c.pruneLocked(keep, 0)
+}
+
+// Seed a completed download without keeping an extra playback reader open.
+func (c *Cache) keep(id int64, asked string, st *netease.Stream, part string, n int64) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.keepLocked(id, asked, st, part, n)
 }

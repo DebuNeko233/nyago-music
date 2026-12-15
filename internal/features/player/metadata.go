@@ -5,6 +5,7 @@
 package player
 
 import (
+	"context"
 	"errors"
 	"netease-music-mygo/internal/features/lyrics"
 	"netease-music-mygo/internal/features/netease"
@@ -45,7 +46,7 @@ func (p *Player) retryMetadata(manual bool) {
 				p.coverFailure = err
 				if err == nil {
 					p.coverLoaded = true
-					p.announce(&t, cover)
+					p.announce(p.track, cover)
 				}
 			})
 		}()
@@ -54,13 +55,19 @@ func (p *Player) retryMetadata(manual bool) {
 		return
 	}
 	p.lyricBusy = true
+	if p.lyricCancel != nil {
+		p.lyricCancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	p.lyricCancel = cancel // also owns any stale-cache refresh after the first result
 	revision := p.lyricRevision
 	words := lyricsOf
 	if p.FetchLyrics != nil {
-		words = p.FetchLyrics
+		fetch := p.FetchLyrics
+		words = func(_ context.Context, id int64) (string, string, string, error) { return fetch(id) }
 	} else if cached := p.FetchCachedLyrics; cached != nil {
-		words = func(id int64) (string, string, string, error) {
-			return cached(id, func(lines []lyrics.Line, display lyrics.Display) {
+		words = func(ctx context.Context, id int64) (string, string, string, error) {
+			return cached(ctx, id, func(lines []lyrics.Line, display lyrics.Display) {
 				if p.gen == gen && p.lyricRevision == revision {
 					p.applyRefreshedLyrics(id, lines, display)
 				}
@@ -73,7 +80,13 @@ func (p *Player) retryMetadata(manual bool) {
 		var success bool
 		var failure error
 		for try := 1; try <= lyricTries; try++ {
-			lrc, trans, yrc, err := words(t.ID)
+			if ctx.Err() != nil {
+				return
+			}
+			lrc, trans, yrc, err := words(ctx, t.ID)
+			if ctx.Err() != nil {
+				return
+			}
 			if err == nil {
 				lines, display = lyrics.BuildDisplay(lrc, trans, yrc)
 				success = true
@@ -84,7 +97,11 @@ func (p *Player) retryMetadata(manual bool) {
 				break
 			}
 			if try < lyricTries {
-				time.Sleep(retryGap(try))
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(retryGap(try)):
+				}
 			}
 		}
 		p.post(func() {
@@ -158,10 +175,13 @@ func (p *Player) NetworkOffline() {
 	if !p.retrying && !p.awaiting {
 		return
 	}
-	p.gen++
+	// A failed stream can still own an output during retry backoff.
+	// A later explicit retry must open a fresh stream at this position.
+	p.pending = p.Position()
+	p.pause()
+	p.stop()
 	p.radioGen++
 	p.retrying, p.loading, p.awaiting, p.feeding, p.playing = false, false, false, false, false
-	p.lyricBusy, p.coverBusy = false, false
 	p.err = "播放中断"
 	p.offlineAudioError = true
 	p.sync()

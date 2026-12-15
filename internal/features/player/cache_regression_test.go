@@ -187,9 +187,9 @@ func TestDownloadCloseFailurePreventsPublication(t *testing.T) {
 	if err := part.Close(); err != nil {
 		t.Fatal(err)
 	}
-	d := newDownload("unused", 4, part, func(path string, n int64) (string, bool) {
+	d := newDownload("unused", 4, part, func(path string, n int64) (*os.File, string, error) {
 		t.Fatal("published audio after close failed")
-		return path, true
+		return nil, path, nil
 	})
 	d.n = 4
 	if err := d.hand(); err == nil {

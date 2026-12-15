@@ -5,7 +5,9 @@
 package player
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"netease-music-mygo/internal/features/lyrics"
 	"netease-music-mygo/internal/features/netease"
@@ -100,7 +102,7 @@ func TestCachedLyricsRefreshRejectsEarlierLoadOfSameTrack(t *testing.T) {
 	p := New(func(f func()) { posts <- f })
 	p.track = &netease.Track{ID: 1}
 	refreshes := make(chan func([]lyrics.Line, lyrics.Display), 2)
-	p.FetchCachedLyrics = func(_ int64, refresh func([]lyrics.Line, lyrics.Display)) (string, string, string, error) {
+	p.FetchCachedLyrics = func(_ context.Context, _ int64, refresh func([]lyrics.Line, lyrics.Display)) (string, string, string, error) {
 		refreshes <- refresh
 		return "[00:01]Cached", "", "", nil
 	}
@@ -117,5 +119,35 @@ func TestCachedLyricsRefreshRejectsEarlierLoadOfSameTrack(t *testing.T) {
 	oldRefresh(lyrics.BuildDisplay("[00:01]Old", "", ""))
 	if len(p.lyrics) != 1 || p.lyrics[0].Text != "Current" {
 		t.Fatalf("a stale revalidation replaced the current lyrics: %+v", p.lyrics)
+	}
+}
+
+// Changing the selection cancels a lyric request before it can retry or publish.
+func TestSwitchCancelsLyricRequest(t *testing.T) {
+	p := New(func(func()) {})
+	defer p.Close()
+	Cue(p, []netease.Track{{ID: 1}, {ID: 2}})
+	started, stopped := make(chan struct{}), make(chan struct{})
+	p.FetchCachedLyrics = func(ctx context.Context, _ int64, _ func([]lyrics.Line, lyrics.Display)) (string, string, string, error) {
+		close(started)
+		<-ctx.Done()
+		close(stopped)
+		return "", "", "", ctx.Err()
+	}
+	p.RetryMetadata()
+	select {
+	case <-started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("lyrics never started")
+	}
+	p.cacheChanging = true
+	p.Next()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("previous lyrics still running")
+	}
+	if p.Current().ID != 2 || p.MetadataLoading() {
+		t.Fatal("stale lyrics still active")
 	}
 }

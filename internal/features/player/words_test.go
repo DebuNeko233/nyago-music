@@ -5,6 +5,7 @@
 package player
 
 import (
+	"context"
 	"io"
 	"sync/atomic"
 	"testing"
@@ -22,7 +23,7 @@ func TestAFailedLyricRequestIsNotAnInstrumental(t *testing.T) {
 	old := lyricsOf
 	t.Cleanup(func() { lyricsOf = old })
 	var asks atomic.Int32
-	lyricsOf = func(id int64) (string, string, string, error) {
+	lyricsOf = func(_ context.Context, id int64) (string, string, string, error) {
 		asks.Add(1)
 		return "", "", "", io.ErrUnexpectedEOF
 	}
@@ -47,7 +48,7 @@ func TestTheWordsComeWhenTheyCanBeAskedAgain(t *testing.T) {
 	old := lyricsOf
 	t.Cleanup(func() { lyricsOf = old })
 	var asks atomic.Int32
-	lyricsOf = func(id int64) (string, string, string, error) {
+	lyricsOf = func(_ context.Context, id int64) (string, string, string, error) {
 		if asks.Add(1) < lyricTries {
 			return "", "", "", io.ErrUnexpectedEOF
 		}
