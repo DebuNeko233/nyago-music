@@ -5,7 +5,6 @@
 package player
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -23,26 +23,8 @@ import (
 	"netease-music-mygo/internal/features/netease"
 )
 
-type analysisTransport func(*http.Request) (*http.Response, error)
-
-func (f analysisTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
-
-func analysisHTTP(t *testing.T, data []byte) {
-	t.Helper()
-	old := http.DefaultTransport
-	http.DefaultTransport = analysisTransport(func(r *http.Request) (*http.Response, error) {
-		body := data
-		if r.URL.Host != "fixture.invalid" {
-			body = []byte(`{"code":200}`)
-		}
-		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(bytes.NewReader(body)), ContentLength: int64(len(body)), Request: r}, nil
-	})
-	t.Cleanup(func() { http.DefaultTransport = old })
-}
-
 // Confirmed song restrictions keep the original skip behavior after transient failures are reclassified.
 func TestRestrictedSongsStillSkip(t *testing.T) {
-	analysisHTTP(t, nil)
 	old := songURL
 	var asked []int64
 	songURL = func(_ context.Context, id int64, _ string) (*netease.Stream, error) {
@@ -52,6 +34,7 @@ func TestRestrictedSongsStillSkip(t *testing.T) {
 	}
 	t.Cleanup(func() { songURL = old })
 	ch, p := newLoadPlayer(t, nil)
+	p.FetchLyrics = noTestLyrics
 	p.PlayQueue([]netease.Track{{ID: 1}, {ID: 2}, {ID: 3}}, 0)
 	pump(t, ch, "all three songs to be skipped", func() bool { return p.Current().ID == 3 && !p.Loading() && !p.Playing() })
 	if !slices.Equal(asked, []int64{1, 2, 3}) || p.out != nil {
@@ -98,16 +81,17 @@ func TestCorruptFLACKeepsSelectedSong(t *testing.T) {
 		t.Fatal(err)
 	}
 	b[start] = 0
-	analysisHTTP(t, b)
+	server, _ := songServer(t, b)
 	old := songURL
 	songURL = func(_ context.Context, id int64, _ string) (*netease.Stream, error) {
 		if id == 3 {
 			return nil, errors.New("stop the test on song 3")
 		}
-		return &netease.Stream{URL: fmt.Sprintf("https://fixture.invalid/%d", id), Type: "flac", Level: "lossless", Size: int64(len(b))}, nil
+		return &netease.Stream{URL: fmt.Sprintf("%s/%d", server.URL, id), Type: "flac", Level: "lossless", Size: int64(len(b))}, nil
 	}
 	t.Cleanup(func() { songURL = old })
 	ch, p := newLoadPlayer(t, nil)
+	p.FetchLyrics = noTestLyrics
 	p.PlayQueue([]netease.Track{{ID: 1, Duration: 5000}, {ID: 2, Duration: 5000}, {ID: 3, Duration: 5000}}, 0)
 	pumpFor(t, ch, "decoder retries to stop on the selected song", 15*time.Second, func() bool { return !p.Playing() && !p.Loading() && p.Err() != "" })
 	if p.Current().ID != 1 || p.tries != loadTries {
@@ -118,8 +102,8 @@ func TestCorruptFLACKeepsSelectedSong(t *testing.T) {
 
 // A clean HTTP EOF before the expected song size must be classified as an interrupted download.
 func TestShortHTTPBodyIsInterrupted(t *testing.T) {
-	analysisHTTP(t, []byte("short"))
-	d := startDownload("https://fixture.invalid/short", 100, nil, nil)
+	server, _ := songServer(t, []byte("short"))
+	d := startDownload(server.URL+"/1", 100, nil, nil)
 	defer d.Close()
 	got := d.waitFor(math.MaxInt64)
 	if got != 5 || !errors.Is(d.Err(), io.ErrUnexpectedEOF) {
@@ -137,18 +121,18 @@ func TestRangeDownloadEndChecksWholeSongSize(t *testing.T) {
 		{"complete suffix", "12345", false}, {"short suffix", "12", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			old := http.DefaultTransport
-			http.DefaultTransport = analysisTransport(func(r *http.Request) (*http.Response, error) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Header.Get("Range") != "bytes=3-" {
 					t.Errorf("range=%q", r.Header.Get("Range"))
 				}
-				header := http.Header{"Content-Range": {"bytes 3-7/8"}}
-				return &http.Response{StatusCode: http.StatusPartialContent, Header: header, Body: io.NopCloser(bytes.NewBufferString(tc.body)), Request: r}, nil
-			})
-			t.Cleanup(func() { http.DefaultTransport = old })
+				w.Header().Set("Content-Range", "bytes 3-7/8")
+				w.WriteHeader(http.StatusPartialContent)
+				io.WriteString(w, tc.body)
+			}))
+			defer server.Close()
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			d := &download{url: "https://fixture.invalid/range"}
+			d := &download{url: server.URL}
 			d.cond.L = &d.mu
 			_, err := d.fetchRange(ctx, cancel, 3, -1, 8, time.Second, new(string))
 			if tc.interrupted && !errors.Is(err, io.ErrUnexpectedEOF) || !tc.interrupted && err != nil {
@@ -197,7 +181,7 @@ func TestCorruptCachedSongIsDownloadedAgain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	analysisHTTP(t, b)
+	server, _ := songServer(t, b)
 	bad := append([]byte(nil), b...)
 	start, err := flacDataStart(downloaded(bad))
 	if err != nil {
@@ -206,7 +190,7 @@ func TestCorruptCachedSongIsDownloadedAgain(t *testing.T) {
 	bad[start] = 0
 	dir := t.TempDir()
 	c := NewCache(dir, 1<<30)
-	st := &netease.Stream{URL: "https://fixture.invalid/song", Size: int64(len(b)), Type: "flac", Level: "lossless"}
+	st := &netease.Stream{URL: server.URL + "/1", Size: int64(len(b)), Type: "flac", Level: "lossless"}
 	meta, _ := json.Marshal(st)
 	path := filepath.Join(dir, "1-lossless.flac")
 	if err := os.WriteFile(path, bad, 0600); err != nil {

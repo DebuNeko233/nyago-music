@@ -5,6 +5,7 @@
 package lyrics
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -18,12 +19,12 @@ import (
 type Cache struct {
 	Store   *diskcache.Store
 	Scope   string
-	Fetch   func(int64) (string, string, string, error)
+	Fetch   func(context.Context, int64) (string, string, string, error)
 	Publish func(epoch uint64, update func())
 	Now     func() time.Time
 }
 
-func (c Cache) Load(id int64, refresh func([]Line, Display)) (string, string, string, error) {
+func (c Cache) Load(ctx context.Context, id int64, refresh func([]Line, Display)) (string, string, string, error) {
 	key := fmt.Sprintf("lyrics/%d", id)
 	epoch := c.Store.Epoch()
 	var kept Text
@@ -35,7 +36,7 @@ func (c Cache) Load(id int64, refresh func([]Line, Display)) (string, string, st
 		}
 		if refresh != nil && now().Sub(at) >= 7*24*time.Hour {
 			go func() {
-				l, t, w, err := c.fetch(id, key, epoch)
+				l, t, w, err := c.fetch(ctx, id, key, epoch)
 				if err != nil {
 					return
 				}
@@ -45,11 +46,17 @@ func (c Cache) Load(id int64, refresh func([]Line, Display)) (string, string, st
 		}
 		return kept.Original, kept.Translation, kept.Words, nil
 	}
-	return c.fetch(id, key, epoch)
+	return c.fetch(ctx, id, key, epoch)
 }
 
-func (c Cache) fetch(id int64, key string, epoch uint64) (string, string, string, error) {
-	l, t, w, err := c.Fetch(id)
+func (c Cache) fetch(ctx context.Context, id int64, key string, epoch uint64) (string, string, string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", "", "", err
+	}
+	l, t, w, err := c.Fetch(ctx, id)
+	if err == nil {
+		err = ctx.Err()
+	}
 	if err != nil {
 		return "", "", "", err
 	}

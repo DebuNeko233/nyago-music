@@ -52,28 +52,37 @@ func (a *app) applyCacheLimit() {
 	}
 	if cache := a.pl.Cache; cache != nil {
 		limit := int64(a.settings.CacheMB) << 20
-		go func() {
-			cache.SetLimit(limit)
-			a.measureSongCache(cache)
-		}()
+		a.scheduleSongCache(cache, func() { cache.SetLimit(limit) })
 	}
 }
 
-// measureCache finds how much the cache takes, on a goroutine, for the
-// settings to show.
 func (a *app) measureCache() {
-	cache := a.pl.Cache
-	if cache == nil {
-		return
+	if cache := a.pl.Cache; cache != nil {
+		a.scheduleSongCache(cache, nil)
 	}
-	go a.measureSongCache(cache)
 }
 
-// Workers keep the cache captured on the UI thread. Reading a.pl.Cache here
-// could race with relocation and measure a replacement instead of this cache.
-func (a *app) measureSongCache(cache *player.Cache) {
-	n := cache.Size()
-	a.post(func() { a.cacheMeasured(cache, n) })
+// Chain maintenance in UI submission order without blocking the UI. Measurements
+// follow earlier mutations and only the newest result can update the display.
+func (a *app) scheduleSongCache(cache *player.Cache, change func()) {
+	previous := a.cacheWork
+	done := make(chan struct{})
+	a.cacheWork = done
+	go func() {
+		if previous != nil {
+			<-previous
+		}
+		if change != nil {
+			change()
+		}
+		n := cache.Size()
+		close(done)
+		a.post(func() {
+			if a.cacheWork == done {
+				a.cacheMeasured(cache, n)
+			}
+		})
+	}()
 }
 
 // cacheMeasured takes a count of what cache takes, unless it is of a cache
@@ -94,10 +103,7 @@ func (a *app) clearCache() {
 	}
 	if cache := a.pl.Cache; cache != nil {
 		a.cacheSettings.Used = 0
-		go func() {
-			cache.Clear()
-			a.measureSongCache(cache)
-		}()
+		a.scheduleSongCache(cache, cache.Clear)
 	}
 }
 
@@ -122,10 +128,11 @@ func (a *app) initOffline() {
 }
 
 var lyricsRequest = netease.Lyrics
+var cachedLyricsRequest = netease.LyricsContext
 
 func (a *app) cachedLyricsFor(scope string) lyrics.Cache {
 	store := a.browseCache
-	return lyrics.Cache{Store: store, Scope: scope, Fetch: lyricsRequest,
+	return lyrics.Cache{Store: store, Scope: scope, Fetch: cachedLyricsRequest,
 		Publish: func(epoch uint64, update func()) {
 			a.post(func() {
 				if fmt.Sprint(a.listenerID()) == scope && store.Epoch() == epoch {

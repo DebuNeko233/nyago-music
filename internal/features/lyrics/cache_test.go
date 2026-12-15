@@ -5,6 +5,7 @@
 package lyrics
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sync"
@@ -17,12 +18,12 @@ import (
 // Cached lyrics are available without any successful request to the lyrics service.
 func TestOfflineLyricsFromDisk(t *testing.T) {
 	store := diskcache.New(t.TempDir(), 1<<20)
-	source := Cache{Store: store, Scope: "7", Fetch: func(int64) (string, string, string, error) {
+	source := Cache{Store: store, Scope: "7", Fetch: func(context.Context, int64) (string, string, string, error) {
 		t.Error("requested cached lyrics")
 		return "", "", "", errors.New("offline")
 	}}
 	store.Put("7", "lyrics/1", diskcache.Encode(Text{Original: "[00:01]Cached", Translation: "translation", Words: "words"}), 0)
-	l, tr, w, err := source.Load(1, nil)
+	l, tr, w, err := source.Load(t.Context(), 1, nil)
 	if err != nil || l != "[00:01]Cached" || tr != "translation" || w != "words" {
 		t.Fatal("did not restore all lyric formats")
 	}
@@ -35,7 +36,7 @@ func TestLyricsCacheMissAndFailure(t *testing.T) {
 	defer store.Close()
 	calls := 0
 	offline := errors.New("offline")
-	source := Cache{Store: store, Scope: "7", Fetch: func(id int64) (string, string, string, error) {
+	source := Cache{Store: store, Scope: "7", Fetch: func(_ context.Context, id int64) (string, string, string, error) {
 		calls++
 		if id == 2 {
 			return "partial", "", "", offline
@@ -44,7 +45,7 @@ func TestLyricsCacheMissAndFailure(t *testing.T) {
 	}}
 	store.Put("7", "lyrics/1", []byte("bad JSON"), 0)
 	for range 2 {
-		l, tr, w, err := source.Load(1, nil)
+		l, tr, w, err := source.Load(t.Context(), 1, nil)
 		if err != nil || l != "[00:01]Fetched" || tr != "translation" || w != "words" {
 			t.Fatalf("incomplete source: %q %q %q %v", l, tr, w, err)
 		}
@@ -52,7 +53,7 @@ func TestLyricsCacheMissAndFailure(t *testing.T) {
 	if calls != 1 {
 		t.Fatalf("cache hit fetched again: %d", calls)
 	}
-	l, tr, w, err := source.Load(2, nil)
+	l, tr, w, err := source.Load(t.Context(), 2, nil)
 	if !errors.Is(err, offline) || l != "" || tr != "" || w != "" {
 		t.Fatal("failed fetch published partial source")
 	}
@@ -77,14 +78,14 @@ func TestLyricsCacheRefreshDispatch(t *testing.T) {
 	}
 	posts := make(chan update, 1)
 	source := Cache{Store: store, Scope: "7", Now: func() time.Time { return at.Add(8 * 24 * time.Hour) },
-		Fetch: func(int64) (string, string, string, error) {
+		Fetch: func(context.Context, int64) (string, string, string, error) {
 			<-release
 			return "[00:01]New", "[00:01]Translated", "", nil
 		},
 		Publish: func(epoch uint64, fn func()) { posts <- update{epoch, fn} },
 	}
 	published := false
-	l, _, _, err := source.Load(1, func(lines []Line, display Display) {
+	l, _, _, err := source.Load(t.Context(), 1, func(lines []Line, display Display) {
 		published = true
 		if len(lines) != 1 || lines[0].Text != "New" {
 			t.Fatalf("refresh lost parsed lyrics: %+v", lines)

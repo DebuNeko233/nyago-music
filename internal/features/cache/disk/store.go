@@ -16,6 +16,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -77,6 +78,17 @@ func (s *Store) Epoch() uint64 {
 }
 func digest(s string) string        { sum := sha256.Sum256([]byte(s)); return hex.EncodeToString(sum[:]) }
 func name(scope, key string) string { return digest(scope) + "-" + digest(key) + entrySuffix }
+
+var entryName = regexp.MustCompile(`^[a-f0-9]{64}-[a-f0-9]{64}\.entry$`)
+
+// IsEntryName identifies a snapshot for both migration and maintenance.
+func IsEntryName(name string) bool { return entryName.MatchString(name) }
+
+// Store writes reserve .part- for interrupted snapshots and index rewrites.
+func (s *Store) owns(e os.DirEntry) bool {
+	return e.Type().IsRegular() && (IsEntryName(e.Name()) ||
+		s.index != nil && e.Name() == IndexFile || strings.HasPrefix(e.Name(), ".part-"))
+}
 
 // Read verifies the complete payload before returning it. Corrupt and partial
 // files are misses, never empty successful responses.
@@ -425,7 +437,7 @@ func (s *Store) prepareClear(scope string) func() {
 			err = errors.Join(err, s.index.clearScope(s.dir, scope))
 		}
 		for _, e := range entries {
-			if !e.IsDir() && (scope == "" || strings.HasPrefix(e.Name(), prefix+"-")) {
+			if s.owns(e) && (scope == "" || strings.HasPrefix(e.Name(), prefix+"-")) {
 				if removeErr := removeEntry(filepath.Join(s.dir, e.Name())); removeErr != nil {
 					err = errors.Join(err, removeErr)
 				} else {
@@ -478,7 +490,10 @@ func (s *Store) Size() int64 {
 	var n int64
 	entries, _ := os.ReadDir(s.dir)
 	for _, e := range entries {
-		if i, err := e.Info(); err == nil && !i.IsDir() {
+		if !s.owns(e) {
+			continue
+		}
+		if i, err := e.Info(); err == nil && i.Mode().IsRegular() {
 			n += i.Size()
 		}
 	}
@@ -515,6 +530,9 @@ func (s *Store) prune(added int64, keep string) {
 		fixed = size
 	}
 	for _, e := range entries {
+		if !s.owns(e) {
+			continue
+		}
 		if strings.HasPrefix(e.Name(), ".part-") {
 			if err := removeEntry(filepath.Join(s.dir, e.Name())); err == nil {
 				continue
@@ -522,7 +540,7 @@ func (s *Store) prune(added int64, keep string) {
 				log.Printf("cache: remove abandoned snapshot: %v", err)
 			}
 		}
-		if i, err := e.Info(); err == nil && !i.IsDir() {
+		if i, err := e.Info(); err == nil && i.Mode().IsRegular() {
 			if s.index == nil || e.Name() != IndexFile {
 				f := candidate{FileInfo: i, used: i.ModTime()}
 				if access := s.access[e.Name()]; access.matches(i) {

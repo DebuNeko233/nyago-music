@@ -327,7 +327,7 @@ func TestCacheDirectoryStaleMeasurement(t *testing.T) {
 	next := a.settings
 	next.CacheDir = target
 	a.pl.Cache = newSongCache(next)
-	go a.measureSongCache(old)
+	a.scheduleSongCache(old, nil)
 	refreshPost(t, posts)
 	if a.cacheSettings.Used != 123 {
 		t.Fatal("stale cache measurement overwrote usage")
@@ -354,5 +354,47 @@ func TestCacheDirectoryFrames(t *testing.T) {
 	}
 	if err := errors.Join(png.Encode(f, tt.Image()), f.Close()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// UI deliveries may arrive backwards. An old measurement must not undo
+// a clear, even if both were made against the very same cache.
+func TestCacheMaintenanceOrder(t *testing.T) {
+	a, source, _ := cacheTestApp(t)
+	posts := testPosts(a)
+	writeCachedSong(t, source)
+	a.measureCache()
+	var old func()
+	select {
+	case old = <-posts:
+	case <-time.After(5 * time.Second):
+		t.Fatal("missing initial count")
+	}
+	a.clearCache()
+	a.measureCache()
+	refreshPost(t, posts)
+	refreshPost(t, posts)
+	old()
+	if a.cacheSettings.Used != 0 || a.pl.Cache.Size() != 0 {
+		t.Fatal("old count undid cache clear")
+	}
+}
+
+// A clear submitted immediately before a move must complete before the copy.
+func TestCacheClearBeforeMigration(t *testing.T) {
+	a, source, target := cacheTestApp(t)
+	posts := testPosts(a)
+	writeCachedSong(t, source)
+	gate := make(chan struct{})
+	a.cacheWork = gate
+	a.clearCache()
+	err := a.changeCacheDirectory(target, true)
+	close(gate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finishCacheChange(t, a, posts)
+	if a.cacheSettings.Error != "" || a.settings.CacheDir != target || a.pl.Cache.Size() != 0 {
+		t.Fatalf("cleared song migrated to new cache, error=%s", a.cacheSettings.Error)
 	}
 }

@@ -31,7 +31,7 @@ var songURL asker = netease.SongURLContext
 
 // lyricsOf is the words of a track: what the API says, or what the tests
 // serve. Taken on the main thread for the same reason as songURL.
-var lyricsOf = netease.Lyrics
+var lyricsOf = netease.LyricsContext
 
 type RepeatMode int
 
@@ -103,7 +103,7 @@ type Player struct {
 	FetchLyrics func(int64) (string, string, string, error)
 	// FetchCachedLyrics may post fresher lyrics while returning the cached source.
 	// Its refresh callback runs on the player thread.
-	FetchCachedLyrics func(int64, func([]lyrics.Line, lyrics.Display)) (string, string, string, error)
+	FetchCachedLyrics func(context.Context, int64, func([]lyrics.Line, lyrics.Display)) (string, string, string, error)
 	// Changed, if set, hears that what plays, where it is or whether it
 	// plays or its playback mode changed.
 	Changed func()
@@ -135,23 +135,25 @@ type Player struct {
 	feeding  bool // the feed is asked
 	awaiting bool // at the queue's end, for what the feed gives
 
-	track      *netease.Track
-	source     PlaySource
-	active     bool
-	heardSince time.Time
-	played     time.Duration
-	now        func() time.Time
-	out        *audio.Player
-	stream     stream
-	info       *netease.Stream // what the current track streams
-	fade       fader
-	gain       float64 // the current track's normalizing gain
-	loading    bool
-	buffering  bool // a cache miss needs remote audio
-	playing    bool // what the listener wants: false while paused
-	err        string
-	gen        int                // counts loads, to drop the results of stale ones
-	loadCancel context.CancelFunc // current audio load, through decoder/output ownership
+	track       *netease.Track
+	artwork     []byte // preserve the current cover when the decoder supplies missing duration
+	source      PlaySource
+	active      bool
+	heardSince  time.Time
+	played      time.Duration
+	now         func() time.Time
+	out         *audio.Player
+	stream      stream
+	info        *netease.Stream // what the current track streams
+	fade        fader
+	gain        float64 // the current track's normalizing gain
+	loading     bool
+	buffering   bool // a cache miss needs remote audio
+	playing     bool // what the listener wants: false while paused
+	err         string
+	gen         int // counts loads, to drop the results of stale ones
+	lyricCancel context.CancelFunc
+	loadCancel  context.CancelFunc // current audio load, through decoder/output ownership
 	// cacheChanging is set while the song cache's folder moves: nothing
 	// loads meanwhile, and what plays is let go of.
 	cacheChanging bool
@@ -279,6 +281,7 @@ func (p *Player) sync() {
 
 // announce shows the system the track, and its cover once loaded.
 func (p *Player) announce(t *netease.Track, artwork []byte) {
+	p.artwork = artwork
 	state := mygo.PlaybackPaused
 	if p.playing && !p.cacheChanging {
 		state = mygo.PlaybackPlaying
@@ -618,7 +621,7 @@ func (p *Player) refill() {
 			p.step = 1
 			// The feed arrives after its seed; its tracks belong to this radio.
 			p.source = PlaySource{Source: "fm"}
-			p.load(p.at+1, 1)
+			p.loadWithIntent(p.at+1, 1, p.playing)
 		default:
 			// The radio has nothing more: it stops at its end.
 			if p.hasTemporary() {
@@ -688,6 +691,11 @@ func (p *Player) SetShuffle(enabled bool) {
 				p.order[i] = i
 			}
 			p.at = cur
+		}
+		if p.out != nil && !p.loading && !p.cacheChanging {
+			p.prefetch(p.at + 1)
+		} else {
+			p.dropAhead()
 		}
 	}
 	if p.Changed != nil {
@@ -829,6 +837,7 @@ func (p *Player) Next() {
 			return
 		}
 		p.stop()
+		p.playing = true
 		p.awaitFeed()
 		return
 	}
@@ -889,11 +898,11 @@ func (p *Player) Jump(i int) {
 
 // TogglePlay pauses, fading out, or plays, fading in.
 func (p *Player) TogglePlay() {
-	if p.cacheChanging {
+	if p.cacheChanging || p.awaiting || p.retrying {
 		if len(p.order) == 0 {
 			return
 		}
-		// What is wanted is kept, and heard once the folder has moved.
+		// Waiting for the next usable output: leave the old one stopped.
 		p.playing = !p.playing
 		p.sync()
 		return
@@ -936,7 +945,10 @@ func (p *Player) TogglePlay() {
 			p.pause()
 		}
 		out.Play()
-		// Restore deliberately loads paused and therefore has no session yet.
+	}
+	if !p.seeking {
+		// A quick resume can reverse the fade before the output pauses.
+		// The listening clock was already paused in either case.
 		p.begin()
 	}
 	p.fade.fade(1, fadeIn, nil)
@@ -989,7 +1001,9 @@ func (p *Player) Seek(t time.Duration) {
 			out.Seek(t)
 			if p.playing || !p.fade.silent() {
 				out.Play()
-				p.resume()
+			}
+			if p.playing {
+				p.begin()
 			}
 			p.sync()
 		})
@@ -1107,6 +1121,10 @@ func (p *Player) stop() {
 // Cancelling the download wakes an in-flight decoder Read. Closing only the
 // output would leave its worker waiting for that Read before closing the source.
 func (p *Player) cancelAudioLoad() {
+	if p.lyricCancel != nil {
+		p.lyricCancel()
+		p.lyricCancel = nil
+	}
 	if p.loadCancel != nil {
 		p.loadCancel()
 		p.loadCancel = nil
@@ -1200,6 +1218,10 @@ func (p *Player) Finish() { p.finish(Interrupted) }
 
 // load plays the track at order[at], skipping those that cannot play.
 func (p *Player) load(at, direction int) {
+	p.loadWithIntent(at, direction, true)
+}
+
+func (p *Player) loadWithIntent(at, direction int, play bool) {
 	// A direct selection can animate backward while its unavailable fallback
 	// still searches forward. Keep that policy separate from the visual step.
 	p.skipDirection = direction
@@ -1211,7 +1233,7 @@ func (p *Player) load(at, direction int) {
 		}
 	}
 	p.tries = 0
-	p.loadSkipping(at, 0, true, 0)
+	p.loadSkipping(at, 0, play, 0)
 }
 
 // loadSkipping loads the track at order[at], to play or not, from from,
@@ -1341,6 +1363,17 @@ func (p *Player) loadTrack(at, skipped int, play bool, from time.Duration, local
 					p.sync()
 				}
 				return
+			}
+			// WAV uploads can have no catalog duration. The decoder already
+			// knows the frame count from the header, even during streaming.
+			if p.track.Duration <= 0 && s.Len() > 0 {
+				ms := frameDuration(s.Len(), s.SampleRate()).Milliseconds()
+				if ms > 0 {
+					p.track.Duration = ms
+					// This changes no queue membership or pending append revision.
+					p.queue[p.order[p.at]].Duration = ms
+					p.announce(p.track, p.artwork)
+				}
 			}
 			p.stream, p.info = s, info
 			p.gain = normGain(info)

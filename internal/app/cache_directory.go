@@ -197,7 +197,7 @@ func (a *app) deferCacheQuit() bool {
 }
 
 func (a *app) cacheServices() settingsvm.CacheServices {
-	return settingsvm.CacheServices{Post: a.post, PostResource: a.postResource, Player: a.pl, Browse: a.browseCache, Images: a.imageCache,
+	return settingsvm.CacheServices{Post: a.post, PostResource: a.postResource, Player: a.pl, PendingMaintenance: a.cacheWork, Browse: a.browseCache, Images: a.imageCache,
 		Commit: func(directory string) error {
 			next := a.settings
 			next.CacheDir = directory

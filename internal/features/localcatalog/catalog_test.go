@@ -93,6 +93,20 @@ func TestInspectAndPrepareSupportedAudio(t *testing.T) {
 	if err := os.WriteFile(wavPath, wav, 0600); err != nil {
 		t.Fatal(err)
 	}
+	// A catalog written before the duration was known must self-repair on
+	// the next scan, even if the file is unchanged and the title was edited.
+	t.Run("repair WAV duration", func(t *testing.T) {
+		song, ok := Inspect(wavPath)
+		if !ok {
+			t.Fatal("could not inspect WAV")
+		}
+		song.Track.Name, song.Track.Duration, song.Track.LocalID = "edited", 0, 7
+		c := Catalog{Folders: []string{filepath.Dir(wavPath)}, Songs: []Song{song}, LastID: 7}
+		if changed, _ := Scan(&c, map[string]struct{}{}); !changed || len(c.Songs) != 1 ||
+			c.Songs[0].Track.Duration != 100 || c.Songs[0].Track.Name != "edited" || c.Songs[0].Track.LocalID != 7 {
+			t.Fatalf("incorrect repaired entry: %+v", c.Songs)
+		}
+	})
 	paths = append(paths, wavPath)
 	for _, path := range paths {
 		t.Run(filepath.Base(path), func(t *testing.T) {

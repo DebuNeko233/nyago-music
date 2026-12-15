@@ -373,3 +373,51 @@ func TestUnifiedMP4TailMetadataDoesNotBlockOtherSongs(t *testing.T) {
 		t.Fatal("MP4 downloaded unused padding before playback")
 	}
 }
+
+// Playback should expose missing WAV duration from its PCM header for
+// local files, mislabeled HTTP responses, and restored cached songs alike.
+func TestWAVPlaybackDuration(t *testing.T) {
+	seed := makeWAV(1, 16, 8000, func(int) int16 { return 0 })
+	data := append(bytes.Clone(seed[:44]), bytes.Repeat(seed[44:], 32)...)
+	binary.LittleEndian.PutUint32(data[4:8], uint32(len(data)-8))
+	binary.LittleEndian.PutUint32(data[40:44], uint32(len(data)-44))
+	for _, source := range []string{"local", "network", "cached"} {
+		t.Run(source, func(t *testing.T) {
+			dir := t.TempDir()
+			c := NewCache(dir, 1<<24)
+			posts, pl := newLoadPlayer(t, c)
+			pl.FetchLyrics = noTestLyrics
+			track := netease.Track{ID: 1, Cloud: true}
+			switch source {
+			case "local":
+				path := filepath.Join(dir, "track.WAV")
+				if err := os.WriteFile(path, data, 0600); err != nil {
+					t.Fatal(err)
+				}
+				track = netease.Track{LocalID: 1}
+				pl.LocalPath = func(int64) string { return path }
+			case "network":
+				srv, _ := songServer(t, data)
+				serveURL(t, srv, len(data))
+			case "cached":
+				seedCache(t, c, 1, data)
+			}
+			if source == "network" {
+				pl.PlayQueue([]netease.Track{track}, 0)
+				pl.TogglePlay()
+			} else {
+				pl.Restore(Session{Queue: []netease.Track{track}, Order: []int{0}})
+			}
+			revision := pl.QueueRevision()
+			pump(t, posts, "WAV decode", func() bool { return !pl.Loading() })
+			if !pl.Ready() || pl.Playing() || pl.Duration() != 4*time.Second || pl.Current().Duration != 4000 ||
+				pl.Queue()[0].Duration != 4000 || pl.QueueRevision() != revision {
+				t.Fatalf("duration=%v current=%v queue=%v playback error=%s", pl.Duration(), pl.Current(), pl.Queue(), pl.Err())
+			}
+			pl.Seek(2 * time.Second)
+			if pl.Position() != 2*time.Second {
+				t.Fatalf("WAV seek landed at %v", pl.Position())
+			}
+		})
+	}
+}
