@@ -283,7 +283,7 @@ func (a *View) npCoverCard(c *ui.Context, tr *netease.Track, art components.Imag
 		if dir > 0 {
 			pl.Next()
 		} else {
-			pl.Prev()
+			pl.SkipPrevious()
 		}
 	}
 

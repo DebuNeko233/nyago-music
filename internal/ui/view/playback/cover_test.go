@@ -29,6 +29,7 @@ func TestFlingCover(t *testing.T) {
 	if r2, ok := tt.Find("专辑封面"); !ok || r2.X < r.X-2 || r2.X > r.X+2 {
 		t.Errorf("the next cover rests at %v, not %v", r2, r)
 	}
+	player.Hold(a.Player(), 30*time.Second)
 	testutil.Drag(tt, r, r.W*0.8, 0)
 	if id := a.Player().Current().ID; id != 2 {
 		t.Errorf("flung right: playing %d", id)

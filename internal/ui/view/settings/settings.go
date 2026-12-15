@@ -551,6 +551,12 @@ func (a *View) sections(c *ui.Context, p components.Palette) []settingsSection {
 				a.Changed()
 			}
 		})
+		const previousLabel = "按「上一首」先回到开头"
+		row(previousLabel, "按一次从头播放，再按切歌。前 3 秒内直接切歌", func() {
+			if ui.Switch(c.Key("restart-on-previous"), &s.RestartOnPrevious).Label(previousLabel).Changed() {
+				a.Changed()
+			}
+		})
 		row("间奏时显示热评", "前奏、间奏与尾奏时，歌词处换成这首歌的热门评论", func() {
 			if ui.Switch(c.Key("hot-comments"), &s.HotComments).Label("间奏时显示热评").Changed() {
 				a.Changed()

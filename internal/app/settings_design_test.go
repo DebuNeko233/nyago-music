@@ -162,7 +162,7 @@ func TestSettingsDesignFrames(t *testing.T) {
 			if dark {
 				appearance = "dark"
 			}
-			for _, page := range []string{"通用", "外观", "桌面歌词", "缓存", "search"} {
+			for _, page := range []string{"通用", "播放", "外观", "桌面歌词", "缓存", "search"} {
 				if page == "search" {
 					tt.Key(ui.Cmd, ui.KeyF)
 					tt.Type("描边")

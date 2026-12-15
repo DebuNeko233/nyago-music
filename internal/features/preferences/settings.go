@@ -65,6 +65,8 @@ type Settings struct {
 	// Normalize evens out the loudness of tracks, by what NetEase
 	// measured of each.
 	Normalize bool `json:"normalize"`
+	// RestartOnPrevious lets the previous button rewind the current song first.
+	RestartOnPrevious bool `json:"restartOnPrevious"`
 	// HotComments shows a song's hot comments in its quiet parts, in
 	// place of the lyrics (quietComment): the listener turns it on.
 	HotComments bool `json:"hotComments"`
@@ -175,7 +177,8 @@ type SidebarPages struct {
 
 func Default() Settings {
 	return Settings{
-		NotchActivity: true, Quality: "exhigh", DownloadQuality: "exhigh", Appearance: "system", Volume: 0.8, Normalize: true,
+		NotchActivity: true, Quality: "exhigh", DownloadQuality: "exhigh", Appearance: "system",
+		Volume: 0.8, Normalize: true, RestartOnPrevious: true,
 		AppIcon: "dock-and-menubar", CacheMB: 2048, Captions: true,
 		BackdropHomeOpacity: 0.4, BackdropPlayingOpacity: 0.4,
 		LyricSize: 26, LyricWeight: 700, LyricPlayed: "白色", LyricIdle: "银灰",
